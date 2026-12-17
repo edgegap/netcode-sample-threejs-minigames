@@ -28,7 +28,7 @@ const { values: o } = parseArgs({
     delete: { type: "boolean", default: false },
   },
 });
-if (!process.env.EDGEGAP_API_TOKEN) fail('Set EDGEGAP_API_TOKEN (the value starts with "token ").');
+if (!process.env.EDGEGAP_API_TOKEN) { console.error('Set EDGEGAP_API_TOKEN (the value starts with "token ").'); process.exit(1); }
 let auth = process.env.EDGEGAP_API_TOKEN;
 if (!/^(token|Bearer) /.test(auth)) auth = `token ${auth}`;
 
