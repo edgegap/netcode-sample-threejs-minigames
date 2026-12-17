@@ -67,6 +67,6 @@ runGame({
 
 1. `npm run dev:<name>`, then two tabs on **Local server**.
 2. Add an input function for the game to `tools/lib/bot.mjs`, then `npm test <name>` plays a full match with two headless players.
-3. Build and push a new image tag, then create an app version `<name>-v1` (same image, `GAME=<name>`, port 7777 WS with TLS Upgrade, registry credentials).
-4. Add a `<name>` profile to `edgegap/matchmaker-config.json` and update the matchmaker in the dashboard.
+3. Build and push a new image tag, then add `<name>` to `GAMES` in `scripts/edgegap-setup.mjs` and run it (app version `<name>-v1`, same image, `GAME=<name>`, port 7777 WS with TLS Upgrade, registry credentials).
+4. Add a `<name>` profile to `edgegap/matchmaker-config.json` and recreate the matchmaker (`--delete`, then run the script again).
 5. Add the game and its player count to `PLAYERS` in `tools/e2e.mjs`; `MM_URL=… MM_TOKEN=… npm run e2e <name>` then checks the whole path on Edgegap.
