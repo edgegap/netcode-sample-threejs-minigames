@@ -46,52 +46,83 @@ npm test
 
 ## Host it on Edgegap
 
-You need an [Edgegap account](https://app.edgegap.com) and Docker.
+You need an [Edgegap account](https://app.edgegap.com), an API token (**User Settings → Tokens**) and Docker.
 
-### 1. Push the image
+### Set up with the API
+
+One script does the whole Edgegap side: registry, image push, application with a version per game, and the matchmaker.
 
 ```bash
-docker login registry.edgegap.com
-docker build --platform linux/amd64 -t registry.edgegap.com/<project>/threejs-minigames:<tag> .
-docker push registry.edgegap.com/<project>/threejs-minigames:<tag>
+export EDGEGAP_API_TOKEN="token <your API token>"   # PowerShell: $env:EDGEGAP_API_TOKEN = "token <your API token>"
+docker build --platform linux/amd64 -t threejs-minigames:local .
+node scripts/edgegap-setup.mjs --image threejs-minigames:local
 ```
 
-Use your Container Registry credentials and project from the dashboard (**Container Registry**). Tag with a date or commit, never `latest`.
+The script:
+1. creates (or reuses) your Container Registry project and issues short-lived push credentials, then deletes them after the push;
+2. pushes the image tagged with the UTC date and time (`YYYYMMDD-HHMM`);
+3. creates the application `threejs-minigames` with the versions `blaster-v1`, `kart-v1`, `soccer-v1`, `cycles-v1` and `sumo-v1` on that image (running it again only moves them to the new tag);
+4. creates and starts a matchmaker from [`edgegap/matchmaker-config.json`](edgegap/matchmaker-config.json) (free tier) and prints its **URL** and **token**. They are printed only, never written to tracked files.
 
-### 2. Create the application and one version per game
+Options: `--app`, `--name` (matchmaker name), `--tag`, `--only registry|matchmaker`, `--delete` (stops and removes the matchmaker). A free matchmaker runs for 3 hours; run the script again to start it again.
 
-In the dashboard (**Applications → Create**), or with the [Edgegap MCP server](https://github.com/edgegap/edgegap-mcp) from your coding agent, create the application `threejs-minigames` with five versions on the same image:
+Put the printed URL and token in [`client/config.js`](client/config.js), or in a git-ignored `client/config.local.js` with the same shape, or add `?mm=<url>&token=<token>` to the page URL. The token is made to ship in game clients: it can only create and read tickets.
 
-| Setting | Value |
-|---|---|
-| Version name | `blaster-v1`, `kart-v1`, `soccer-v1`, `cycles-v1`, `sumo-v1` |
-| Image | `registry.edgegap.com/<project>/threejs-minigames:<tag>`, plus your registry username and token |
-| Port | `7777`, protocol **WS**, name `gameport`, **TLS Upgrade on** (browsers need `wss://`) |
-| Environment variable | `GAME` = `blaster` / `kart` / `soccer` / `cycles` / `sumo` |
-| Resources | 0.25 vCPU / 512 MB |
-| Max duration | 30 minutes (a safety net: servers stop themselves) |
+Prefer the dashboard? **Container Registry**, **Applications** and **Matchmaker → Create Matchmaker** (upload the config file) give the same result.
 
-Test one version with a direct deployment before adding the matchmaker:
+<details>
+<summary>The same steps with curl</summary>
 
 ```bash
-EDGEGAP_API_TOKEN=<your API token> node edgegap/deploy.mjs threejs-minigames sumo-v1
+H="Authorization: $EDGEGAP_API_TOKEN"; API=https://api.edgegap.com
+
+# 1. Registry and short-lived credentials (the secret is the docker password; the credentials last 24 h)
+curl -s -X POST -H "$H" $API/v3/container-registry
+curl -s -X POST -H "$H" -H 'Content-Type: application/json' -d '{"label":"minigames"}' \
+  $API/v3/container-registry/short-lived-credentials        # -> id, username, secret
+echo "<secret>" | docker login registry.edgegap.com --username "<username>" --password-stdin
+docker tag threejs-minigames:local registry.edgegap.com/<project>/threejs-minigames:<tag>
+docker push registry.edgegap.com/<project>/threejs-minigames:<tag>
+curl -s -X DELETE -H "$H" $API/v3/container-registry/short-lived-credentials/<id>
+
+# 2. Application and one version per game (repeat with kart, soccer, cycles, sumo)
+curl -s -X POST -H "$H" -H 'Content-Type: application/json' -d '{"name":"threejs-minigames","is_active":true,"image":"<base64 icon>"}' $API/v1/app
+curl -s -X POST -H "$H" -H 'Content-Type: application/json' $API/v1/app/threejs-minigames/version -d '{
+  "name":"blaster-v1","is_active":true,"docker_repository":"registry.edgegap.com","registry_profile":"Edgegap",
+  "docker_image":"<project>/threejs-minigames","docker_tag":"<tag>","req_cpu":256,"req_memory":512,"req_video":0,"max_duration":30,
+  "envs":[{"key":"GAME","value":"blaster","is_secret":false}],
+  "ports":[{"port":7777,"protocol":"WS","to_check":true,"tls_upgrade":true,"name":"gameport"}]}'
+
+# 3. Matchmaker: create from the committed config (drop its "version" key), start, read URL and token
+curl -s -X POST -H "$H" -H 'Content-Type: application/json' $API/v3/managed-services/matchmaking/instances -d '{
+  "name":"threejs-minigames","tier":"free","location":null,"service_version":"3.3.3","config":<edgegap/matchmaker-config.json>}'
+curl -s -X POST -H "$H" $API/v3/managed-services/matchmaking/instances/<id>/start
+curl -s -H "$H" $API/v3/managed-services/matchmaking/instances/<id>/access      # -> url, token
+```
+
+</details>
+
+### Test one game directly
+
+Before using the matchmaker, start one server without it:
+
+```bash
+node edgegap/deploy.mjs threejs-minigames sumo-v1
 ```
 
 It prints `wss://<id>.pr.edgegap.net:<port>`. Open `http://localhost:8080/games/sumo/?server=<that url>` in two tabs and play. The server stops itself after the match. Your API token controls your whole Edgegap organization: keep it on your machine or backend, never in the page or the image.
 
-### 3. Create the matchmaker
+### The matchmaker profiles
 
-**Matchmaker → Create Matchmaker**, upload [`edgegap/matchmaker-config.json`](edgegap/matchmaker-config.json), then **Create and Start**. It has one profile per game, each deploying that game's version:
+[`edgegap/matchmaker-config.json`](edgegap/matchmaker-config.json) has one profile per game, each deploying that game's version:
 
 - `blaster`, `kart`, `sumo` (2–8 players) and `cycles` (2–6): a single team. After 20 s, a lone player gets a server with bots.
 - `soccer`: `team_count: 2`, 1–2 players per team, so 2v2 when four players are queued, else 1v1. The matchmaker gives each ticket a `team_id`, and the server puts each player on their team.
-- `allowed_cors_origins`: the origins your pages are served from (`http://localhost:8080` and `https://edgegap.github.io` in the file). Add yours, exactly: scheme, host and port.
-
-Copy the matchmaker's **API URL** and **Auth Token** into [`client/config.js`](client/config.js), or into a git-ignored `client/config.local.js` with the same shape, or add `?mm=<url>&token=<token>` to the page URL. The Auth Token is made to ship in game clients: it can only create and read tickets.
+- `allowed_cors_origins`: the origins your pages are served from (`http://localhost:8080` and `https://edgegap.github.io` in the file). Add yours, exactly (scheme, host and port) before creating the matchmaker.
 
 Now **Find match** works on every game page. Two tabs that click it within 20 s land on the same server.
 
-### 4. Ship the pages
+### Ship the pages
 
 The pages are static files with no build step: `index.html`, `client/` and `games/`. Host them anywhere (GitHub Pages, itch.io, a CDN), and add that origin to `allowed_cors_origins`.
 
@@ -134,6 +165,7 @@ server/                    shared server: entry point, match room, Edgegap lifec
 client/lib/                shared client: menu, HUD and stage (shell.js), matchmaker client, WebSocket helper
 client/config.js           matchmaker URL and Auth Token
 edgegap/                   matchmaker config, direct-deploy script
+scripts/                   edgegap-setup.mjs: registry, versions and matchmaker through the API
 tools/                     local web/dev servers, local tests, end-to-end test, headless player
 docs/                      architecture, adding a game, images
 Dockerfile                 one image with every game server; GAME picks one
