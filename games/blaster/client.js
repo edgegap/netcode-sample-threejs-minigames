@@ -70,6 +70,8 @@ runGame({
     addEventListener("pointermove", onMove);
     renderer.domElement.addEventListener("pointerdown", onDown);
     addEventListener("pointerup", onUp);
+    addEventListener("pointercancel", onUp);
+    addEventListener("blur", onUp);
 
     let latest = null;
     const camTarget = new THREE.Vector3();
@@ -119,6 +121,8 @@ runGame({
         removeEventListener("pointermove", onMove);
         renderer.domElement.removeEventListener("pointerdown", onDown);
         removeEventListener("pointerup", onUp);
+        removeEventListener("pointercancel", onUp);
+        removeEventListener("blur", onUp);
       },
     };
   },
